@@ -75,10 +75,14 @@ jobs:
             out/meta.json
           retention-days: 14
 
-      - name: Publish via TikTok Content Posting API (when secret is set)
+      - name: Publish via TikTok Content Posting API (when secrets are set)
         if: steps.tz.outputs.run == 'true'
         env:
           TIKTOK_ACCESS_TOKEN: ${{ secrets.TIKTOK_ACCESS_TOKEN }}
+          TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
+          TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
+          TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
+          TIKTOK_PRIVACY: 'SELF_ONLY'
         run: node scripts/upload_tiktok.mjs
 
       - name: Commit updated state.json
