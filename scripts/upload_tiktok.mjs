@@ -1,26 +1,54 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const token = process.env.TIKTOK_ACCESS_TOKEN;
 const metaPath = path.join(process.cwd(), 'out', 'meta.json');
-
 if (!fs.existsSync(metaPath)) {
   console.error('out/meta.json not found. Run generate_episode.mjs first.');
   process.exit(1);
 }
-
 const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
 
+// Prefer auto-refreshing token using refresh_token (valid 180 days!)
+async function getAccessToken() {
+  const refreshToken = process.env.TIKTOK_REFRESH_TOKEN;
+  const clientKey = process.env.TIKTOK_CLIENT_KEY;
+  const clientSecret = process.env.TIKTOK_CLIENT_SECRET;
+
+  if (refreshToken && clientKey && clientSecret) {
+    console.log('Refreshing TikTok access token via refresh_token...');
+    const body = new URLSearchParams({
+      client_key: clientKey,
+      client_secret: clientSecret,
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+    });
+    const res = await fetch('https://open.tiktokapis.com/v2/oauth/token/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body,
+    });
+    const data = await res.json();
+    if (!res.ok || !data.access_token) {
+      throw new Error(`Token refresh failed: ${JSON.stringify(data)}`);
+    }
+    return data.access_token;
+  }
+
+  return process.env.TIKTOK_ACCESS_TOKEN || '';
+}
+
+const token = await getAccessToken();
+
 if (!token) {
-  console.log('TIKTOK_ACCESS_TOKEN is not configured yet.');
+  console.log('No TikTok token configured yet.');
   console.log(`Video is ready as a GitHub Actions artifact: ${meta.file}`);
   console.log(`Suggested caption: ${meta.caption}`);
-  console.log('Add repository secret TIKTOK_ACCESS_TOKEN (TikTok Content Posting API v2) to enable automatic publishing.');
   process.exit(0);
 }
 
 const videoBuffer = fs.readFileSync(meta.file);
 const videoSize = videoBuffer.length;
+const privacyLevel = process.env.TIKTOK_PRIVACY || 'SELF_ONLY';
 
 // 1. Initialize direct post via TikTok Content Posting API v2
 const initRes = await fetch('https://open.tiktokapis.com/v2/post/publish/video/init/', {
@@ -32,7 +60,7 @@ const initRes = await fetch('https://open.tiktokapis.com/v2/post/publish/video/i
   body: JSON.stringify({
     post_info: {
       title: meta.caption.slice(0, 2200),
-      privacy_level: 'PUBLIC_TO_EVERYONE',
+      privacy_level: privacyLevel,
       disable_comment: false,
       disable_duet: false,
       disable_stitch: false,
@@ -68,4 +96,4 @@ if (!uploadRes.ok) {
   process.exit(1);
 }
 
-console.log(`Published Day ${meta.day} to TikTok! publish_id=${initJson.data.publish_id}`);
+console.log(`Published Day ${meta.day} to TikTok (${privacyLevel})! publish_id=${initJson.data.publish_id}`);
