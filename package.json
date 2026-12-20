@@ -1,0 +1,13 @@
+{
+  "name": "tiktok-cloud-pipeline",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Automated daily 9:16 TikTok story episode generator (GitHub Actions cloud pipeline)",
+  "scripts": {
+    "generate": "node scripts/generate_episode.mjs",
+    "upload": "node scripts/upload_tiktok.mjs"
+  },
+  "dependencies": {
+    "playwright": "^1.50.0"
+  }
+}
