@@ -46,12 +46,12 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install system deps (FFmpeg, DejaVu fonts, edge-tts)
+      - name: Install system deps (FFmpeg, DejaVu fonts, espeak-ng, edge-tts, gTTS)
         if: steps.tz.outputs.run == 'true'
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y ffmpeg fonts-dejavu-core
-          pip install --no-cache-dir edge-tts
+          sudo apt-get install -y ffmpeg fonts-dejavu-core espeak-ng
+          pip install --no-cache-dir edge-tts gTTS
 
       - name: Install Node deps & Playwright Chromium
         if: steps.tz.outputs.run == 'true'
