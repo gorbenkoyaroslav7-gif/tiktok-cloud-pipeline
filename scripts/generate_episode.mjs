@@ -64,47 +64,48 @@ const endLine = `Пишите одно слово или цифру в комм�
 const fullText = `${hookLine} ${introLine} ${storyLine} ${endLine}`;
 console.log(`=== Generating Day ${day} (roulette=${pick.usedRoulette}, winner=${winner.short}) ===`);
 
-// 4. Generate free Russian male voiceover + VTT subtitles via edge-tts
+// 4. Generate Russian voiceover with reliable multi-tier fallback for cloud runners
 const mp3Path = path.join(OUT_DIR, `ep${String(day).padStart(2, '0')}_voice.mp3`);
 const vttPath = path.join(OUT_DIR, `ep${String(day).padStart(2, '0')}_voice.vtt`);
 const txtPath = path.join(OUT_DIR, `ep${String(day).padStart(2, '0')}_script.txt`);
 fs.writeFileSync(txtPath, fullText, 'utf8');
 
-execSync(
-  `edge-tts --voice ru-RU-DmitryNeural --rate=+6% --file "${txtPath}" --write-media "${mp3Path}" --write-subtitles "${vttPath}"`,
-  { stdio: 'inherit' }
-);
+let hasVtt = false;
+try {
+  console.log('Trying edge-tts (ru-RU-DmitryNeural)...');
+  execSync(
+    `edge-tts --voice ru-RU-DmitryNeural --rate=+6% --file "${txtPath}" --write-media "${mp3Path}" --write-subtitles "${vttPath}"`,
+    { stdio: 'inherit', timeout: 45000 }
+  );
+  hasVtt = fs.existsSync(vttPath) && fs.statSync(vttPath).size > 20;
+} catch (err) {
+  console.warn('edge-tts blocked/failed on cloud IP, falling back to gTTS (ru)...');
+  try {
+    execSync(
+      `gtts-cli --lang ru --file "${txtPath}" --output "${mp3Path}"`,
+      { stdio: 'inherit', timeout: 45000 }
+    );
+  } catch (err2) {
+    console.warn('gTTS failed, falling back to offline espeak-ng (ru)...');
+    const wavTmp = mp3Path.replace(/\.mp3$/, '.wav');
+    execSync(`espeak-ng -v ru -s 165 -f "${txtPath}" -w "${wavTmp}"`, { stdio: 'inherit' });
+    execSync(`ffmpeg -y -i "${wavTmp}" -ar 44100 -ac 2 "${mp3Path}"`, { stdio: 'pipe' });
+  }
+}
 
 const dur = parseFloat(
   execSync(`ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "${mp3Path}"`).toString().trim()
 );
 
-// Convert VTT to compact y0u_alsolo-style ASS subtitles (1 short line, thick outline, NO box!)
-function vttToAss(vttFile, assFile) {
-  const raw = fs.readFileSync(vttFile, 'utf8').replace(/\r/g, '');
-  const toSec = ts => {
-    const p = ts.split(':');
-    return p.length === 3
-      ? +p[0] * 3600 + +p[1] * 60 + parseFloat(p[2])
-      : +p[0] * 60 + parseFloat(p[1]);
-  };
+// Convert VTT (or raw text + audio duration) to compact y0u_alsolo-style ASS subtitles (NO box!)
+function buildAss(vttFile, textFallback, totalDur, assFile) {
   const fmtAss = s => {
     const h = Math.floor(s / 3600);
     const m = Math.floor((s % 3600) / 60);
     const sec = (s % 60).toFixed(2).padStart(5, '0');
     return `${h}:${String(m).padStart(2, '0')}:${sec}`;
   };
-
-  const events = [];
-  for (const blk of raw.split(/\n\n+/)) {
-    const lines = blk.trim().split('\n');
-    const ti = lines.findIndex(l => l.includes('-->'));
-    if (ti === -1) continue;
-    const [t0, t1] = lines[ti].split('-->').map(s => toSec(s.trim()));
-    const words = lines.slice(ti + 1).join(' ').replace(/<[^>]+>/g, '').trim().split(/\s+/).filter(Boolean);
-    if (!words.length) continue;
-
-    // Split into crisp 2-3 word lines weighted by character length
+  const chunkWords = (words) => {
     const groups = [];
     let cur = [];
     for (const w of words) {
@@ -114,12 +115,41 @@ function vttToAss(vttFile, assFile) {
       } else cur.push(w);
     }
     if (cur.length) groups.push(cur.join(' '));
+    return groups;
+  };
 
+  const events = [];
+  if (vttFile && fs.existsSync(vttFile) && fs.statSync(vttFile).size > 20) {
+    const raw = fs.readFileSync(vttFile, 'utf8').replace(/\r/g, '');
+    const toSec = ts => {
+      const p = ts.split(':');
+      return p.length === 3 ? +p[0] * 3600 + +p[1] * 60 + parseFloat(p[2]) : +p[0] * 60 + parseFloat(p[1]);
+    };
+    for (const blk of raw.split(/\n\n+/)) {
+      const lines = blk.trim().split('\n');
+      const ti = lines.findIndex(l => l.includes('-->'));
+      if (ti === -1) continue;
+      const [t0, t1] = lines[ti].split('-->').map(s => toSec(s.trim()));
+      const words = lines.slice(ti + 1).join(' ').replace(/<[^>]+>/g, '').trim().split(/\s+/).filter(Boolean);
+      if (!words.length) continue;
+      const groups = chunkWords(words);
+      const totalW = groups.reduce((a, g) => a + Math.max(3, g.length), 0);
+      let cursor = Math.max(0, t0);
+      groups.forEach((g, idx) => {
+        const share = Math.max(0.25, t1 - t0) * (Math.max(3, g.length) / totalW);
+        const color = idx % 2 === 1 ? '&H0015CCFA&' : '&H00FFFFFF&';
+        events.push(`Dialogue: 0,${fmtAss(cursor)},${fmtAss(cursor + share)},Default,,0,0,0,,{\\c${color}}${g.toUpperCase()}`);
+        cursor += share;
+      });
+    }
+  } else {
+    const words = textFallback.trim().split(/\s+/).filter(Boolean);
+    const groups = chunkWords(words);
     const totalW = groups.reduce((a, g) => a + Math.max(3, g.length), 0);
-    let cursor = Math.max(0, t0);
+    let cursor = 0;
     groups.forEach((g, idx) => {
-      const share = Math.max(0.25, t1 - t0) * (Math.max(3, g.length) / totalW);
-      const color = idx % 2 === 1 ? '&H0015CCFA&' : '&H00FFFFFF&'; // yellow/white BGR
+      const share = Math.max(0.3, totalDur * (Math.max(3, g.length) / totalW));
+      const color = idx % 2 === 1 ? '&H0015CCFA&' : '&H00FFFFFF&';
       events.push(`Dialogue: 0,${fmtAss(cursor)},${fmtAss(cursor + share)},Default,,0,0,0,,{\\c${color}}${g.toUpperCase()}`);
       cursor += share;
     });
@@ -142,7 +172,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 }
 
 const assPath = path.join(OUT_DIR, `ep${String(day).padStart(2, '0')}.ass`);
-vttToAss(vttPath, assPath);
+buildAss(hasVtt ? vttPath : null, fullText, dur, assPath);
 
 // 5. Build visual beats matching exact structure: HOOK -> ROULETTE -> STORY -> SPLIT CHOICE
 const S_START = { days: daysLeft, rating: state.rating.toFixed(1), money: `${state.budget} ₽` };
