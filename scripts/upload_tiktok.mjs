@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 const metaPath = path.join(process.cwd(), 'out', 'meta.json');
 if (!fs.existsSync(metaPath)) {
@@ -8,7 +9,26 @@ if (!fs.existsSync(metaPath)) {
 }
 const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
 
-// Prefer auto-refreshing token using refresh_token (valid 180 days!)
+// Persist rotated refresh_token back to GitHub Actions secret via pre-installed `gh` CLI
+function saveRotatedRefreshToken(newRefreshToken) {
+  if (!newRefreshToken) return;
+  if (!process.env.GH_TOKEN || !process.env.GITHUB_REPOSITORY) {
+    console.warn('GH_PAT secret is not set — cannot persist rotated TIKTOK_REFRESH_TOKEN automatically.');
+    return;
+  }
+  try {
+    execFileSync(
+      'gh',
+      ['secret', 'set', 'TIKTOK_REFRESH_TOKEN', '--repo', process.env.GITHUB_REPOSITORY],
+      { input: newRefreshToken, stdio: ['pipe', 'inherit', 'inherit'] }
+    );
+    console.log('Saved rotated TIKTOK_REFRESH_TOKEN to GitHub Secrets.');
+  } catch (err) {
+    console.warn('Failed to save rotated TIKTOK_REFRESH_TOKEN:', err.message);
+  }
+}
+
+// Prefer auto-refreshing token using refresh_token (valid 180 days, rotated on every use!)
 async function getAccessToken() {
   const refreshToken = process.env.TIKTOK_REFRESH_TOKEN;
   const clientKey = process.env.TIKTOK_CLIENT_KEY;
@@ -30,6 +50,9 @@ async function getAccessToken() {
     const data = await res.json();
     if (!res.ok || !data.access_token) {
       throw new Error(`Token refresh failed: ${JSON.stringify(data)}`);
+    }
+    if (data.refresh_token && data.refresh_token !== refreshToken) {
+      saveRotatedRefreshToken(data.refresh_token);
     }
     return data.access_token;
   }
