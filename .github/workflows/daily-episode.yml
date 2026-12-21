@@ -46,12 +46,12 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install system deps (FFmpeg, DejaVu fonts, espeak-ng, edge-tts, gTTS)
+      - name: Install system deps (FFmpeg, DejaVu fonts, faster-whisper, edge-tts)
         if: steps.tz.outputs.run == 'true'
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y ffmpeg fonts-dejavu-core espeak-ng
-          pip install --no-cache-dir edge-tts gTTS
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          pip install --no-cache-dir edge-tts faster-whisper
 
       - name: Install Node deps & Playwright Chromium
         if: steps.tz.outputs.run == 'true'
@@ -59,10 +59,11 @@ jobs:
           npm install
           npx playwright install --with-deps chromium
 
-      - name: Generate daily episode (1080x1920 MP4 + ASS subtitles + roulette fallback)
+      - name: Generate daily episode (Gemini Puck TTS + Whisper word-level ASS + roulette)
         if: steps.tz.outputs.run == 'true'
         env:
           COMMENTS_JSON: ${{ github.event.inputs.comments_json || '[]' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: node scripts/generate_episode.mjs
 
       - name: Upload MP4 artifact to GitHub Actions
