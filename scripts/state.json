@@ -1,53 +1,12 @@
 {
-  "day": 6,
-  "daysLeft": 10,
-  "rating": 3.1,
-  "budget": 10800,
+  "day": 1,
+  "daysLeft": 15,
+  "rating": 1.0,
+  "budget": 500,
   "lastOptions": [
-    {
-      "short": "РЕКЛАМА",
-      "sub1": "КУПИТЬ ЛИСТОВКИ",
-      "sub2": "-1 000 ₽"
-    },
-    {
-      "short": "РОБИ УР.2",
-      "sub1": "НОВЫЙ МОТОР",
-      "sub2": "-2 500 ₽"
-    },
-    {
-      "short": "КОФЕЙНЯ",
-      "sub1": "НОЧНАЯ УБОРКА",
-      "sub2": "+4 500 ₽"
-    }
+    { "short": "РУКАМИ",   "sub1": "ДОБИТЬ ТРЯПКОЙ",  "sub2": "+3 000 ₽" },
+    { "short": "ПЕНТХАУС", "sub1": "ТУРБО-ФИЛЬТР",    "sub2": "+8 000 ₽" },
+    { "short": "КОТУ",     "sub1": "ДАТЬ СОСИСКУ",    "sub2": "??? СЕКРЕТ" }
   ],
-  "history": [
-    {
-      "day": 2,
-      "winner": "ПЕНТХАУС",
-      "usedRoulette": true,
-      "budget": 8000,
-      "rating": 1.8
-    },
-    {
-      "day": 3,
-      "winner": "РЕКЛАМА",
-      "usedRoulette": true,
-      "budget": 11000,
-      "rating": 2.3
-    },
-    {
-      "day": 4,
-      "winner": "КОФЕЙНЯ",
-      "usedRoulette": true,
-      "budget": 10900,
-      "rating": 2.7
-    },
-    {
-      "day": 5,
-      "winner": "КОФЕЙНЯ",
-      "usedRoulette": true,
-      "budget": 10800,
-      "rating": 3.1
-    }
-  ]
+  "history": []
 }
