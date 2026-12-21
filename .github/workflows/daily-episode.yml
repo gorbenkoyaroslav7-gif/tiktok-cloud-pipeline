@@ -76,8 +76,37 @@ jobs:
             out/meta.json
           retention-days: 14
 
-      - name: Publish via TikTok Content Posting API (when secrets are set)
+      - name: Publish MP4 to GitHub Release & trigger Zapier -> Buffer (public TikTok post!)
         if: steps.tz.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZAPIER_WEBHOOK_URL: ${{ secrets.ZAPIER_WEBHOOK_URL }}
+        run: |
+          if [ -z "$ZAPIER_WEBHOOK_URL" ]; then
+            echo "ZAPIER_WEBHOOK_URL secret not set — skipping Buffer webhook."
+            exit 0
+          fi
+          MP4=$(ls out/*.mp4 | head -n1)
+          DAY=$(node -e "console.log(JSON.parse(require('fs').readFileSync('out/meta.json','utf8')).day)")
+          TAG="ep-day-${DAY}-$(date +%s)"
+          gh release create "$TAG" "$MP4" --title "Day ${DAY}" --notes "Automated daily episode"
+          VIDEO_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/$(basename "$MP4")"
+          echo "Public video URL: $VIDEO_URL"
+          node -e "
+            const fs = require('fs');
+            const meta = JSON.parse(fs.readFileSync('out/meta.json', 'utf8'));
+            fetch(process.env.ZAPIER_WEBHOOK_URL, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ video_url: '$VIDEO_URL', caption: meta.caption, day: meta.day })
+            }).then(async r => {
+              console.log('Zapier webhook status:', r.status, await r.text());
+              if (!r.ok) process.exit(1);
+            });
+          "
+
+      - name: Fallback TikTok Inbox/Draft upload (keeps working if Zapier webhook not set)
+        if: steps.tz.outputs.run == 'true' && secrets.ZAPIER_WEBHOOK_URL == ''
         env:
           TIKTOK_ACCESS_TOKEN: ${{ secrets.TIKTOK_ACCESS_TOKEN }}
           TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
