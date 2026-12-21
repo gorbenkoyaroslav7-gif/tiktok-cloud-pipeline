@@ -1,4 +1,6 @@
 import sys
+import subprocess
+import numpy as np
 from faster_whisper import WhisperModel
 
 # Usage: python scripts/transcribe_ass.py <audio_path> <out_ass_path>
@@ -12,8 +14,15 @@ def fmt_ass(sec):
     s = sec % 60
     return f"{h}:{m:02d}:{s:05.2f}"
 
+# Decode via FFmpeg to 16kHz mono float32 PCM (completely avoids PyAV metadata_errors mismatch!)
+raw_pcm = subprocess.check_output([
+    "ffmpeg", "-v", "error", "-i", audio_path,
+    "-f", "f32le", "-ac", "1", "-ar", "16000", "-"
+])
+audio_np = np.frombuffer(raw_pcm, dtype=np.float32)
+
 model = WhisperModel("base", device="cpu", compute_type="int8")
-segments, _ = model.transcribe(audio_path, language="ru", word_timestamps=True, vad_filter=True)
+segments, _ = model.transcribe(audio_np, language="ru", word_timestamps=True, vad_filter=True)
 
 words = []
 for seg in segments:
@@ -38,7 +47,7 @@ if cur:
     groups.append(cur)
 
 events = []
-for gi, grp in enumerate(groups):
+for grp in groups:
     g_start = grp[0][0]
     g_end = max(g_start + 0.18, grp[-1][1])
     # Exact per-word highlight: active word glows yellow, others stay crisp white!
