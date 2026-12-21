@@ -64,40 +64,107 @@ const endLine = `Пишите одно слово или цифру в комм�
 const fullText = `${hookLine} ${introLine} ${storyLine} ${endLine}`;
 console.log(`=== Generating Day ${day} (roulette=${pick.usedRoulette}, winner=${winner.short}) ===`);
 
-// 4. Generate Russian voiceover with reliable multi-tier fallback for cloud runners
+// 4. Generate expressive male Russian voiceover (Gemini 3.8 Flash TTS Puck FIRST!)
 const mp3Path = path.join(OUT_DIR, `ep${String(day).padStart(2, '0')}_voice.mp3`);
 const vttPath = path.join(OUT_DIR, `ep${String(day).padStart(2, '0')}_voice.vtt`);
 const txtPath = path.join(OUT_DIR, `ep${String(day).padStart(2, '0')}_script.txt`);
+const assPath = path.join(OUT_DIR, `ep${String(day).padStart(2, '0')}.ass`);
 fs.writeFileSync(txtPath, fullText, 'utf8');
 
+async function synthGeminiPuck(text, outMp3) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return false;
+  console.log('Synthesizing lively male voice via Gemini 3.8 Flash TTS (Puck)...');
+  const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+    method: 'POST',
+    headers: {
+      'x-goog-api-key': apiKey,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: 'gemini-3.8-flash-tts',
+      input: [{
+        type: 'user_input',
+        content: [{
+          type: 'text',
+          text,
+          annotations: [{
+            type: 'speech_metadata',
+            style: 'energetic, upbeat, natural Russian male storyteller for TikTok, expressive and friendly, lively pace',
+          }],
+        }],
+      }],
+      response_format: { type: 'audio' },
+      generation_config: {
+        speech_config: [{ voice: 'Puck' }],
+      },
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Gemini TTS HTTP ${res.status}: ${await res.text()}`);
+  }
+  const data = await res.json();
+  let b64 = null;
+  for (const step of (data.steps || [])) {
+    if (step.type === 'model_output') {
+      for (const c of (step.content || [])) {
+        if (c.type === 'audio' && c.data) b64 = c.data;
+      }
+    }
+  }
+  if (!b64) throw new Error('Gemini TTS returned no audio data');
+  const rawWav = outMp3.replace(/\.mp3$/, '_gemini.wav');
+  fs.writeFileSync(rawWav, Buffer.from(b64, 'base64'));
+  execSync(`ffmpeg -y -i "${rawWav}" -ar 44100 -ac 2 -b:a 192k "${outMp3}"`, { stdio: 'pipe' });
+  try { fs.unlinkSync(rawWav); } catch {}
+  return true;
+}
+
+let usedTts = 'none';
 let hasVtt = false;
 try {
-  console.log('Trying edge-tts (ru-RU-DmitryNeural)...');
-  execSync(
-    `edge-tts --voice ru-RU-DmitryNeural --rate=+6% --file "${txtPath}" --write-media "${mp3Path}" --write-subtitles "${vttPath}"`,
-    { stdio: 'inherit', timeout: 45000 }
-  );
-  hasVtt = fs.existsSync(vttPath) && fs.statSync(vttPath).size > 20;
+  if (await synthGeminiPuck(fullText, mp3Path)) usedTts = 'gemini_puck';
 } catch (err) {
-  console.warn('edge-tts blocked/failed on cloud IP, falling back to gTTS (ru)...');
+  console.warn('Gemini TTS failed:', err.message);
+}
+
+if (usedTts === 'none') {
   try {
+    console.log('Trying edge-tts (ru-RU-DmitryNeural)...');
     execSync(
-      `gtts-cli --lang ru --file "${txtPath}" --output "${mp3Path}"`,
+      `edge-tts --voice ru-RU-DmitryNeural --rate=+6% --file "${txtPath}" --write-media "${mp3Path}" --write-subtitles "${vttPath}"`,
       { stdio: 'inherit', timeout: 45000 }
     );
-  } catch (err2) {
-    console.warn('gTTS failed, falling back to offline espeak-ng (ru)...');
-    const wavTmp = mp3Path.replace(/\.mp3$/, '.wav');
-    execSync(`espeak-ng -v ru -s 165 -f "${txtPath}" -w "${wavTmp}"`, { stdio: 'inherit' });
-    execSync(`ffmpeg -y -i "${wavTmp}" -ar 44100 -ac 2 "${mp3Path}"`, { stdio: 'pipe' });
+    hasVtt = fs.existsSync(vttPath) && fs.statSync(vttPath).size > 20;
+    usedTts = 'edge_tts';
+  } catch (err) {
+    console.warn('edge-tts blocked/failed on cloud IP.');
+    if (process.env.ALLOW_GTTS_FALLBACK === 'true') {
+      console.warn('Falling back to gTTS (ru) because ALLOW_GTTS_FALLBACK=true...');
+      execSync(`gtts-cli --lang ru --file "${txtPath}" --output "${mp3Path}"`, { stdio: 'inherit', timeout: 45000 });
+      usedTts = 'gtts';
+    } else {
+      throw new Error('No natural Russian TTS available! Add GEMINI_API_KEY secret in GitHub Actions for lively Puck voice.');
+    }
   }
 }
 
 const dur = parseFloat(
   execSync(`ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "${mp3Path}"`).toString().trim()
 );
+console.log(`TTS ready via ${usedTts} (${dur.toFixed(2)}s)`);
 
-// Convert VTT (or raw text + audio duration) to compact y0u_alsolo-style ASS subtitles (NO box!)
+// Build EXACT word-level synced ASS subtitles using faster-whisper FIRST!
+let subsDone = false;
+try {
+  console.log('Generating word-level synced subtitles via faster-whisper...');
+  execSync(`python3 scripts/transcribe_ass.py "${mp3Path}" "${assPath}"`, { stdio: 'inherit', timeout: 120000 });
+  subsDone = fs.existsSync(assPath) && fs.statSync(assPath).size > 80;
+} catch (err) {
+  console.warn('faster-whisper failed, falling back:', err.message);
+}
+
+// Fallback ASS builder if faster-whisper is unavailable
 function buildAss(vttFile, textFallback, totalDur, assFile) {
   const fmtAss = s => {
     const h = Math.floor(s / 3600);
@@ -117,7 +184,6 @@ function buildAss(vttFile, textFallback, totalDur, assFile) {
     if (cur.length) groups.push(cur.join(' '));
     return groups;
   };
-
   const events = [];
   if (vttFile && fs.existsSync(vttFile) && fs.statSync(vttFile).size > 20) {
     const raw = fs.readFileSync(vttFile, 'utf8').replace(/\r/g, '');
@@ -154,7 +220,6 @@ function buildAss(vttFile, textFallback, totalDur, assFile) {
       cursor += share;
     });
   }
-
   const header = `[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
@@ -163,7 +228,7 @@ WrapStyle: 2
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,DejaVu Sans,58,&H00FFFFFF&,&H0015CCFA&,&H00181C24&,&H00000000&,-1,0,0,0,100,100,0,0,1,6,2,2,48,140,470,1
+Style: Default,DejaVu Sans,60,&H00FFFFFF&,&H0015CCFA&,&H00181C24&,&H00000000&,-1,0,0,0,100,100,0,0,1,7,2,2,48,140,460,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -171,8 +236,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
   fs.writeFileSync(assFile, header + events.join('\n') + '\n', 'utf8');
 }
 
-const assPath = path.join(OUT_DIR, `ep${String(day).padStart(2, '0')}.ass`);
-buildAss(hasVtt ? vttPath : null, fullText, dur, assPath);
+if (!subsDone) {
+  buildAss(hasVtt ? vttPath : null, fullText, dur, assPath);
+}
 
 // 5. Build visual beats matching exact structure: HOOK -> ROULETTE -> STORY -> SPLIT CHOICE
 const S_START = { days: daysLeft, rating: state.rating.toFixed(1), money: `${state.budget} ₽` };
