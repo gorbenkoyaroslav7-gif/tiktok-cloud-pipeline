@@ -1,8 +1,8 @@
 {
-  "day": 3,
-  "daysLeft": 13,
-  "rating": 1.8,
-  "budget": 8000,
+  "day": 4,
+  "daysLeft": 12,
+  "rating": 2.3,
+  "budget": 11000,
   "lastOptions": [
     {
       "short": "РЕКЛАМА",
@@ -27,6 +27,13 @@
       "usedRoulette": true,
       "budget": 8000,
       "rating": 1.8
+    },
+    {
+      "day": 3,
+      "winner": "РЕКЛАМА",
+      "usedRoulette": true,
+      "budget": 11000,
+      "rating": 2.3
     }
   ]
 }
