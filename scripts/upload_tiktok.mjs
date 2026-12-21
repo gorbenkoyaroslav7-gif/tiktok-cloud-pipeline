@@ -42,7 +42,6 @@ const token = await getAccessToken();
 if (!token) {
   console.log('No TikTok token configured yet.');
   console.log(`Video is ready as a GitHub Actions artifact: ${meta.file}`);
-  console.log(`Suggested caption: ${meta.caption}`);
   process.exit(0);
 }
 
@@ -50,38 +49,54 @@ const videoBuffer = fs.readFileSync(meta.file);
 const videoSize = videoBuffer.length;
 const privacyLevel = process.env.TIKTOK_PRIVACY || 'SELF_ONLY';
 
-// 1. Initialize direct post via TikTok Content Posting API v2
-const initRes = await fetch('https://open.tiktokapis.com/v2/post/publish/video/init/', {
-  method: 'POST',
-  headers: {
-    Authorization: `Bearer ${token}`,
-    'Content-Type': 'application/json; charset=UTF-8',
+async function initUpload(endpoint, payload) {
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json; charset=UTF-8',
+    },
+    body: JSON.stringify(payload),
+  });
+  return { ok: res.ok, json: await res.json() };
+}
+
+const sourceInfo = {
+  source: 'FILE_UPLOAD',
+  video_size: videoSize,
+  chunk_size: videoSize,
+  total_chunk_count: 1,
+};
+
+// 1. Try Direct Post first
+let mode = 'direct_post';
+let init = await initUpload('https://open.tiktokapis.com/v2/post/publish/video/init/', {
+  post_info: {
+    title: meta.caption.slice(0, 2200),
+    privacy_level: privacyLevel,
+    disable_comment: false,
+    disable_duet: false,
+    disable_stitch: false,
   },
-  body: JSON.stringify({
-    post_info: {
-      title: meta.caption.slice(0, 2200),
-      privacy_level: privacyLevel,
-      disable_comment: false,
-      disable_duet: false,
-      disable_stitch: false,
-    },
-    source_info: {
-      source: 'FILE_UPLOAD',
-      video_size: videoSize,
-      chunk_size: videoSize,
-      total_chunk_count: 1,
-    },
-  }),
+  source_info: sourceInfo,
 });
 
-const initJson = await initRes.json();
-if (!initRes.ok || !initJson?.data?.upload_url) {
-  console.error('TikTok init failed:', JSON.stringify(initJson));
+// 2. Fallback to Inbox/Draft upload when app is unaudited on a public account
+if (!init.ok && init.json?.error?.code === 'unaudited_client_can_only_post_to_private_accounts') {
+  console.log('App is unaudited for public direct post — falling back to TikTok Inbox/Draft upload...');
+  mode = 'inbox_draft';
+  init = await initUpload('https://open.tiktokapis.com/v2/post/publish/inbox/video/init/', {
+    source_info: sourceInfo,
+  });
+}
+
+if (!init.ok || !init.json?.data?.upload_url) {
+  console.error(`TikTok ${mode} init failed:`, JSON.stringify(init.json));
   process.exit(1);
 }
 
-// 2. Upload MP4 binary chunk
-const uploadRes = await fetch(initJson.data.upload_url, {
+// 3. Upload MP4 binary chunk
+const uploadRes = await fetch(init.json.data.upload_url, {
   method: 'PUT',
   headers: {
     'Content-Type': 'video/mp4',
@@ -96,4 +111,7 @@ if (!uploadRes.ok) {
   process.exit(1);
 }
 
-console.log(`Published Day ${meta.day} to TikTok (${privacyLevel})! publish_id=${initJson.data.publish_id}`);
+console.log(`Uploaded Day ${meta.day} to TikTok via ${mode}! publish_id=${init.json.data.publish_id}`);
+if (mode === 'inbox_draft') {
+  console.log(`Open TikTok app -> Inbox/Notifications -> tap the draft to post with caption: ${meta.caption}`);
+}
