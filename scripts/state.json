@@ -1,8 +1,8 @@
 {
-  "day": 4,
-  "daysLeft": 12,
-  "rating": 2.3,
-  "budget": 11000,
+  "day": 5,
+  "daysLeft": 11,
+  "rating": 2.7,
+  "budget": 10900,
   "lastOptions": [
     {
       "short": "РЕКЛАМА",
@@ -34,6 +34,13 @@
       "usedRoulette": true,
       "budget": 11000,
       "rating": 2.3
+    },
+    {
+      "day": 4,
+      "winner": "КОФЕЙНЯ",
+      "usedRoulette": true,
+      "budget": 10900,
+      "rating": 2.7
     }
   ]
 }
